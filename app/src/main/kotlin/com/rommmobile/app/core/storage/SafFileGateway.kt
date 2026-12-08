@@ -168,11 +168,12 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         val mime = mimeFor(name)
         val fileUri = DocumentsContract.createDocument(resolver, dirUri, mime, name) ?: throw FileNotFoundException("Cannot create $name in $relDir")
         // Some providers append an extension for known mime types: rename back if needed.
-        val created = childByName(relDir, name)
-        if (created == null) {
-            runCatching { DocumentsContract.renameDocument(resolver, fileUri, name) }
+        val created = childByName(relDir, name) ?: run {
+            // ExternalStorageProvider changes the document ID when it changes the filename.
+            DocumentsContract.renameDocument(resolver, fileUri, name)
+            childByName(relDir, name) ?: throw FileNotFoundException("Cannot name $name in $relDir")
         }
-        return resolver.openOutputStream(fileUri, "w") ?: throw FileNotFoundException("Cannot open $name for writing")
+        return resolver.openOutputStream(documentUri(created), "w") ?: throw FileNotFoundException("Cannot open $name for writing")
     }
 
     /**

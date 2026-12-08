@@ -237,6 +237,7 @@ class DownloadTask(
         if (extract) {
             dao.setState(entity.id, DownloadState.EXTRACTING)
             val size = part.length().coerceAtLeast(1)
+            log.i("Download", "extracting ${entity.fileName} (${part.length()} downloaded bytes)")
             val extractor = Extractor(gateway)
             val staging = ".romm-${entity.id}.tmp"
             val onProgress: (Long) -> Unit = { consumed ->
@@ -255,6 +256,7 @@ class DownloadTask(
                 dao.setProgress(entity.id, 0, entity.totalBytes)
                 throw t
             }
+            log.i("Download", "extracted ${res.topLevelNames.size} entries (${res.bytesWritten} bytes)")
             part.delete()
             resultPath = gateway.displayPath(relDir)
             for (name in res.topLevelNames) {

@@ -3,13 +3,12 @@ package com.rommmobile.app.feature.downloads.engine
 import com.rommmobile.app.core.storage.FileGateway
 import kotlinx.coroutines.ensureActive
 import org.apache.commons.compress.archivers.sevenz.SevenZFile
-import java.io.BufferedInputStream
+import org.apache.commons.compress.archivers.zip.ZipFile
 import java.io.File
-import java.io.FileInputStream
-import java.io.FilterInputStream
 import java.io.IOException
 import java.io.InputStream
-import java.util.zip.ZipInputStream
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
 import kotlin.coroutines.coroutineContext
 
 /**
@@ -25,27 +24,49 @@ class Extractor(private val gateway: FileGateway) {
     /** Raised when [abort] asks the extraction to stop; the staging folder is removed first. */
     class Aborted : java.io.IOException("extraction aborted")
 
-    /** [onProgress] receives bytes consumed from the archive file (0..archive.length()). */
+    /** [onProgress] estimates compressed member bytes processed. */
     suspend fun extractZip(archive: File, relDir: String, stagingName: String, abort: () -> Boolean, onProgress: (Long) -> Unit): Result {
         val staging = joinRel(relDir, stagingName)
         if (!gateway.ensureDir(staging)) throw IOException("cannot create $staging")
-        val counting = CountingInputStream(BufferedInputStream(FileInputStream(archive), 1 shl 18))
         val top = LinkedHashSet<String>()
-        var written = 0L
+        val files = LinkedHashMap<String, Long>()
         try {
-            ZipInputStream(counting).use { zip ->
-                while (true) {
+            // RomM can stream STORED ZIP64 entries with trailing data descriptors. A
+            // local-header reader cannot delimit these entries on Android. The central
+            // directory already contains the sizes, offsets and checksums for each file.
+            ZipFile.builder().setFile(archive).get().use { zip ->
+                var compressed = 0L
+                for (entry in zip.entriesInPhysicalOrder) {
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
-                    val entry = zip.nextEntry ?: break
                     val name = sanitize(entry.name) ?: continue
-                    if (entry.isDirectory) { gateway.ensureDir(joinRel(staging, name)); top += name.substringBefore('/'); continue }
                     top += name.substringBefore('/')
-                    written += writeMember(staging, name, zip, abort) { onProgress(counting.count) }
-                    zip.closeEntry()
+                    if (entry.isDirectory) {
+                        if (!gateway.ensureDir(joinRel(staging, name.trimEnd('/')))) {
+                            throw IOException("cannot create archive directory $name")
+                        }
+                        continue
+                    }
+                    if (files.containsKey(name) || !zip.canReadEntryData(entry) || entry.size < 0 || entry.crc < 0) {
+                        throw IOException("invalid or unsupported ZIP entry: $name")
+                    }
+                    val checksum = CRC32()
+                    val written = CheckedInputStream(zip.getInputStream(entry), checksum).buffered(1 shl 18).use { input ->
+                        writeMember(staging, name, input, abort) { bytes ->
+                            val fraction = bytes.toDouble() / entry.size.coerceAtLeast(1)
+                            onProgress(compressed + (entry.compressedSize * fraction).toLong())
+                        }
+                    }
+                    if (written != entry.size || checksum.value != entry.crc) {
+                        throw IOException("ZIP member failed size or checksum verification: $name")
+                    }
+                    files[name] = written
+                    compressed += entry.compressedSize
                 }
             }
-            return finish(relDir, staging, top.toList(), written)
+            if (files.isEmpty()) throw IOException("ZIP contains no extractable files")
+            verifySizes(staging, files)
+            return finish(relDir, staging, top.toList(), files.values.sum(), files)
         } catch (t: Throwable) {
             runCatching { gateway.delete(relDir, stagingName) }
             throw t
@@ -68,7 +89,7 @@ class Extractor(private val gateway: FileGateway) {
                     top += name.substringBefore('/')
                     val memberStream = sz.getInputStream(entry)
                     // Solid 7z archives give no per-byte position: report uncompressed bytes written so far.
-                    written += writeMember(staging, name, memberStream, abort) { onProgress(written) }
+                    written += writeMember(staging, name, memberStream, abort) { onProgress(written + it) }
                 }
             }
             return finish(relDir, staging, top.toList(), written)
@@ -78,7 +99,7 @@ class Extractor(private val gateway: FileGateway) {
         }
     }
 
-    private suspend fun writeMember(staging: String, name: String, input: InputStream, abort: () -> Boolean, tick: () -> Unit): Long {
+    private suspend fun writeMember(staging: String, name: String, input: InputStream, abort: () -> Boolean, tick: (Long) -> Unit): Long {
         val parent = name.substringBeforeLast('/', "")
         val file = name.substringAfterLast('/')
         val dir = joinRel(staging, parent)
@@ -96,7 +117,7 @@ class Extractor(private val gateway: FileGateway) {
                     lastTick = total
                     coroutineContext.ensureActive()
                     if (abort()) throw Aborted()
-                    tick()
+                    tick(total)
                 }
             }
             out.flush()
@@ -108,7 +129,7 @@ class Extractor(private val gateway: FileGateway) {
      * Publishes the staged entries. If one move fails the ones already published are removed
      * again: a frontend must never be left with half a game.
      */
-    private fun finish(relDir: String, staging: String, top: List<String>, written: Long): Result =
+    private fun finish(relDir: String, staging: String, top: List<String>, written: Long, files: Map<String, Long> = emptyMap()): Result =
         synchronized(publishLock) {
         val stagingName = staging.substringAfterLast('/')
         top.firstOrNull { gateway.exists(relDir, it) }?.let {
@@ -122,12 +143,22 @@ class Extractor(private val gateway: FileGateway) {
                 }
                 moved += name
             }
+            verifySizes(relDir, files)
         } catch (failure: Exception) {
             moved.forEach { runCatching { gateway.delete(relDir, it) } }
             throw failure
         }
         gateway.delete(relDir, stagingName)
         Result(top, written)
+    }
+
+    private fun verifySizes(root: String, files: Map<String, Long>) {
+        for ((path, expected) in files) {
+            val dir = joinRel(root, path.substringBeforeLast('/', ""))
+            if (gateway.sizeOf(dir, path.substringAfterLast('/')) != expected) {
+                throw IOException("extracted file size mismatch: $path")
+            }
+        }
     }
 
     private fun sanitize(raw: String): String? {
@@ -141,13 +172,6 @@ class Extractor(private val gateway: FileGateway) {
         a.isEmpty() -> b
         b.isEmpty() -> a
         else -> "$a/$b"
-    }
-
-    private class CountingInputStream(input: InputStream) : FilterInputStream(input) {
-        @Volatile var count = 0L
-        override fun read(): Int = super.read().also { if (it >= 0) count++ }
-        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { if (it > 0) count += it }
-        override fun skip(n: Long): Long = super.skip(n).also { count += it }
     }
 
     companion object {
