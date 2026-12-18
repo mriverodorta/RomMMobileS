@@ -114,6 +114,10 @@ data class LocalFileEntity(
     val isDirectory: Boolean,
     val downloadedByApp: Boolean,
     val verifiedAt: Long,
+    val fileModifiedAt: Long? = null,
+    val fileSha1: String? = null,
+    /** Storage root and server that the recorded association belongs to. */
+    val matchSource: String? = null,
 )
 
 enum class MappingSource { USER, DISCOVERED, PRESET, CREATED }

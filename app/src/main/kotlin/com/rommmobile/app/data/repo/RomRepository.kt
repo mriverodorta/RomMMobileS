@@ -65,13 +65,13 @@ class RomRepository @Inject constructor(
      * Server-backed pager. [onMeta] receives `total` and `char_index` from the first page so the
      * alphabet rail can be built from the whole result set, not from the loaded window.
      */
-    fun pager(query: LibraryQuery, placeholders: Boolean = true, onMeta: (LibraryMeta) -> Unit): Flow<PagingData<Rom>> {
+    fun pager(query: LibraryQuery, placeholders: Boolean = true, groupByMetaId: Boolean = true, onMeta: (LibraryMeta) -> Unit): Flow<PagingData<Rom>> {
         val config = if (placeholders) pagingConfig else filteredConfig
         // One memo for every generation of this pager: a letter jump invalidates the source and
         // the next one would otherwise ask the server for the count and the char_index again,
         // on top of the page - the heavy part of a query the user has just asked ten times.
         val memo = PagerMemo()
-        return Pager(config) { RomPagingSource(query, config.pageSize, memo, onMeta) }.flow
+        return Pager(config) { RomPagingSource(query, config.pageSize, memo, groupByMetaId, onMeta) }.flow
     }
 
     /** What a query's first page taught us, kept across the PagingSources of one pager. */
@@ -111,6 +111,7 @@ class RomRepository @Inject constructor(
         private val query: LibraryQuery,
         private val pageSize: Int,
         private val memo: PagerMemo,
+        private val groupByMetaId: Boolean,
         private val onMeta: (LibraryMeta) -> Unit,
     ) : PagingSource<Int, Rom>() {
 
@@ -182,7 +183,7 @@ class RomRepository @Inject constructor(
                 orderDir = if (query.descending) "desc" else "asc",
                 limit = limit,
                 offset = offset,
-                groupByMetaId = true,
+                groupByMetaId = groupByMetaId,
                 withCharIndex = withMeta,
                 withTotal = withMeta,
             )

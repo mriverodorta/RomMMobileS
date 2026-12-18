@@ -179,7 +179,7 @@ class LibraryViewModel @AssistedInject constructor(
             _state.update { it.copy(appliedTerm = applied) }
             roms.offlinePager(source.platformId, placeholders, q.searchTerm)
         } else {
-            roms.pager(q, placeholders = placeholders) { m ->
+            roms.pager(q, placeholders = placeholders, groupByMetaId = filter != PresenceFilter.PRESENT) { m ->
                 if (gen == metaGen) {
                     _meta.value = m
                     _state.update { it.copy(appliedTerm = applied) }

@@ -19,6 +19,7 @@ import com.rommmobile.app.data.repo.PlatformRepository
 import com.rommmobile.app.data.repo.Session
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.async
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -93,7 +94,9 @@ class AppViewModel @Inject constructor(
             auth.sessionEvents.collect { e -> if (e is SessionEvent.Expired) _events.tryEmit(AppEvent.SessionExpired) }
         }
         viewModelScope.launch {
-            auth.session.collect { s -> if (s is Session.LoggedIn) warmUp(scanLocal = true) }
+            startDestination.collect { destination ->
+                if (destination == StartDestination.HOME) warmUp(scanLocal = true)
+            }
         }
     }
 
@@ -114,7 +117,7 @@ class AppViewModel @Inject constructor(
      * selection, so anything offering the user a way back online has to come through here: a plain
      * platform refresh would just retry the address we already decided was the right one.
      */
-    fun retryOnline() { warmUp(scanLocal = false) }
+    fun retryOnline() { warmUp(scanLocal = true) }
 
     /**
      * Runs the start-up refreshes; only the local scan has to wait for something.
@@ -125,7 +128,10 @@ class AppViewModel @Inject constructor(
      * from a PC - which is what the sync button is for.
      */
     private fun warmUp(scanLocal: Boolean) {
-        if (warmUpJob?.isActive == true) return
+        if (warmUpJob?.isActive == true) {
+            if (!scanLocal) return
+            warmUpJob?.cancel()
+        }
         warmUpJob = viewModelScope.launch {
             val endpoint = async { runCatching { auth.selectEndpoint() } }
             val racing = async { platforms.refresh() }
@@ -153,17 +159,24 @@ class AppViewModel @Inject constructor(
         }
     }
 
-    private suspend fun syncLocal(list: List<com.rommmobile.app.data.repo.Platform>?) {
+    private suspend fun syncLocal(list: List<com.rommmobile.app.data.repo.Platform>?, forceHash: Boolean = false) {
         val plats = list ?: runCatching { platforms.platforms.first() }.getOrNull() ?: return
         _syncing.value = true
-        runCatching { localLibrary.sync(plats) }.onFailure { log.w("App", "local sync failed: ${it.message}") }
-        _syncing.value = false
+        try {
+            localLibrary.sync(plats, forceHash)
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            log.w("App", "local sync failed: ${e.message}")
+        } finally {
+            _syncing.value = false
+        }
     }
 
     /** Manual "sync now", from the Installed screen. */
     fun syncLocalLibrary() {
         if (_syncing.value) return
-        viewModelScope.launch { syncLocal(null) }
+        viewModelScope.launch { syncLocal(null, forceHash = true) }
     }
 
     /**
@@ -174,6 +187,9 @@ class AppViewModel @Inject constructor(
     fun onForeground() {
         // On the tunnel, every resume re-asks the LAN: a session stuck on the remote address while
         // sitting at home is the slowest state this app has, and nothing else ever leaves it.
-        if (_offline.value || remoteActive.value || System.currentTimeMillis() - lastGoodWarmUp > 30_000) warmUp(scanLocal = false)
+        if (startDestination.value != StartDestination.HOME || warmUpJob?.isActive == true) return
+        if (_offline.value || remoteActive.value || System.currentTimeMillis() - lastGoodWarmUp > 30_000) {
+            warmUp(scanLocal = _offline.value)
+        }
     }
 }

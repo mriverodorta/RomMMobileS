@@ -269,13 +269,13 @@ class DownloadTask(
                 val isDir = entries[name]?.isDirectory ?: false
                 localLibrary.registerDownloaded(
                     entity.platformSlug, joinRel(relDir, name), name, if (isDir) 0 else gateway.sizeOf(relDir, name),
-                    isDir, entity.sourceNameKey,
+                    isDir, entity.sourceNameKey, gateway,
                 )
             }
             // A folder-per-game download counts as one present game under its folder name too.
             if (relDir.contains('/')) {
                 val folder = relDir.substringAfterLast('/')
-                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true, entity.sourceNameKey)
+                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true, entity.sourceNameKey, gateway)
             }
         } else {
             dao.setState(entity.id, DownloadState.MOVING)
@@ -295,9 +295,9 @@ class DownloadTask(
                     gateway.delete(relDir, entity.fileName)
                     return TaskOutcome.Failed("move_size_mismatch", retryable = true)
                 }
-                localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false, entity.sourceNameKey)
+                localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false, entity.sourceNameKey, gateway)
                 if (relDir.contains('/')) {
-                    localLibrary.registerDownloaded(entity.platformSlug, relDir, relDir.substringAfterLast('/'), 0, true)
+                    localLibrary.registerDownloaded(entity.platformSlug, relDir, relDir.substringAfterLast('/'), 0, true, gateway = gateway)
                 }
             }
             resultPath = gateway.displayPath(relDir) + "/" + entity.fileName

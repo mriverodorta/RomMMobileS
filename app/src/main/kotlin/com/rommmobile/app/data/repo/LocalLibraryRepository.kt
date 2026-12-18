@@ -26,6 +26,8 @@ import javax.inject.Singleton
 class LocalLibraryRepository @Inject constructor(
     private val dao: LocalFileDao,
     private val mapping: MappingRepository,
+    private val platforms: PlatformRepository,
+    private val recognition: LocalRomRecognition,
     private val log: FileLogger,
 ) {
     private val scanLock = Mutex()
@@ -78,12 +80,14 @@ class LocalLibraryRepository @Inject constructor(
      * saved mapping; without it a platform whose folder was never mapped stays invisible even
      * though its games are sitting on the card.
      */
-    suspend fun rescanAll(extraDirs: Map<String, List<String>> = emptyMap()) {
+    suspend fun rescanAll() = sync(platforms.all(), forceHash = true)
+
+    private suspend fun rescanAll(extraDirs: Map<String, List<String>>, forceHash: Boolean) {
         val gw = mapping.gateway() ?: return
         val mappings = mapping.observeAll().first()
         val mapped = mappings.map { it.platformSlug }.toSet()
-        for (m in mappings) rescan(m.platformSlug, listOf(m.relDir), gw)
-        for ((slug, dirs) in extraDirs) if (slug !in mapped) rescan(slug, dirs, gw)
+        for (m in mappings) rescan(m.platformSlug, listOf(m.relDir), gw, forceHash)
+        for ((slug, dirs) in extraDirs) if (slug !in mapped) rescan(slug, dirs, gw, forceHash)
         // Folders can vanish (root or launcher changed): the index would otherwise keep claiming
         // those games are still on the device.
         val known = mapped + extraDirs.keys
@@ -93,20 +97,23 @@ class LocalLibraryRepository @Inject constructor(
     }
 
     /** Discovers unmapped folders too, then rebuilds. This is what the manual sync runs. */
-    suspend fun sync(platforms: List<Platform>) {
+    suspend fun sync(platforms: List<Platform>, forceHash: Boolean = false) {
         val extra = runCatching { mapping.candidateDirs(platforms) }.getOrDefault(emptyMap())
-        rescanAll(extra)
+        rescanAll(extra, forceHash)
     }
 
     suspend fun rescan(platformSlug: String) {
         val gw = mapping.gateway() ?: return
         val m = mapping.get(platformSlug) ?: return
-        rescan(platformSlug, listOf(m.relDir), gw)
+        rescan(platformSlug, listOf(m.relDir), gw, forceHash = true)
     }
 
-    private suspend fun rescan(platformSlug: String, relDirs: List<String>, gw: FileGateway) = withContext(Dispatchers.IO) {
+    private suspend fun rescan(platformSlug: String, relDirs: List<String>, gw: FileGateway, forceHash: Boolean) = withContext(Dispatchers.IO) {
         scanLock.withLock {
             val now = System.currentTimeMillis()
+            val source = recognition.source(gw)
+            var catalog: LocalRomCatalog? = null
+            var catalogLoaded = false
             val previous = dao.observeBySlug(platformSlug).first().associateBy { it.fileName }
             val rows = ArrayList<LocalFileEntity>()
             val seen = HashSet<String>()
@@ -119,21 +126,55 @@ class LocalLibraryRepository @Inject constructor(
                     val relPath = if (relDir.isEmpty()) f.name else "$relDir/${f.name}"
                     if (f.isDirectory && runCatching { gw.list(relPath).none { !isSidecar(it.name) } }.getOrDefault(false)) continue
                     seen += f.name
-                    val installed = previous[f.name]?.takeIf {
-                        it.downloadedByApp && it.relPath == relPath && (f.isDirectory || it.sizeBytes == f.sizeBytes)
+                    val unchanged = previous[f.name]?.takeIf {
+                        it.relPath == relPath && it.isDirectory == f.isDirectory &&
+                            (it.matchSource == null || it.matchSource == source) &&
+                            (f.isDirectory || (it.sizeBytes == f.sizeBytes &&
+                                (it.fileModifiedAt == null || it.fileModifiedAt == f.lastModified)))
+                    }
+                    val installed = unchanged?.takeIf { it.downloadedByApp }
+                    // An older database row lacks the file fingerprint. Only reuse a checksum
+                    // when we have the same root, server, path, length and modification time.
+                    val cached = unchanged?.takeIf {
+                        it.matchSource == source && f.lastModified > 0 &&
+                            it.fileModifiedAt == f.lastModified &&
+                            (it.fileSha1 != null || it.nameKey.startsWith(UNMATCHED_ROM_PREFIX))
+                    }
+                    if (!f.isDirectory && !catalogLoaded) {
+                        catalog = recognition.catalog(platformSlug, refresh = forceHash)
+                        catalogLoaded = true
+                    }
+                    val match = catalog?.recognize(f) {
+                        // A restored copy can have the rejected copy's length and FAT timestamp.
+                        // Retry rejected matches, and let an explicit rescan recheck valid ones too.
+                        val reusable = cached?.takeUnless { forceHash || it.nameKey.startsWith(UNMATCHED_ROM_PREFIX) }
+                        reusable?.fileSha1 ?: localFileSha1(gw, relDir, f)
+                    }
+                    val normalKey = if (f.isDirectory) f.name.lowercase().trim() else Rom.nameKeyOf(f.name)
+                    val nameKey = when {
+                        match?.sha1 != null -> match.nameKey
+                        installed != null -> installed.nameKey
+                        match != null -> match.nameKey
+                        catalog == null && cached != null -> cached.nameKey
+                        else -> normalKey
                     }
                     rows += LocalFileEntity(
                         platformSlug = platformSlug,
                         fileName = f.name,
-                        nameKey = installed?.nameKey ?: if (f.isDirectory) f.name.lowercase().trim() else Rom.nameKeyOf(f.name),
+                        nameKey = nameKey,
                         sizeBytes = f.sizeBytes,
                         relPath = relPath,
                         isDirectory = f.isDirectory,
                         downloadedByApp = installed != null,
                         verifiedAt = now,
+                        fileModifiedAt = f.lastModified.takeIf { it > 0 },
+                        fileSha1 = match?.sha1 ?: cached?.fileSha1,
+                        matchSource = source,
                     )
                 }
             }
+            // A folder or server selection can change while a long ROM hash is running.
+            if (mapping.gateway()?.root != gw.root || recognition.source(gw) != source) return@withLock
             dao.replaceForSlug(platformSlug, rows)
             log.i("LocalLib", "$platformSlug: ${rows.size} entries in ${relDirs.joinToString()}")
         }
@@ -153,6 +194,7 @@ class LocalLibraryRepository @Inject constructor(
     suspend fun registerDownloaded(
         platformSlug: String, relPath: String, fileName: String, sizeBytes: Long, isDirectory: Boolean,
         sourceNameKey: String? = null,
+        gateway: FileGateway,
     ) = scanLock.withLock {
         dao.upsertAll(
             listOf(
@@ -165,6 +207,7 @@ class LocalLibraryRepository @Inject constructor(
                     isDirectory = isDirectory,
                     downloadedByApp = true,
                     verifiedAt = System.currentTimeMillis(),
+                    matchSource = recognition.source(gateway),
                 )
             )
         )

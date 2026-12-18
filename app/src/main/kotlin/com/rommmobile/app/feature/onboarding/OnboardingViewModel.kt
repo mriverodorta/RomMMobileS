@@ -19,7 +19,6 @@ import com.rommmobile.app.data.mapping.Resolution
 import com.rommmobile.app.data.prefs.Launcher
 import com.rommmobile.app.data.prefs.SettingsStore
 import com.rommmobile.app.data.repo.AuthRepository
-import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.data.repo.Platform
 import com.rommmobile.app.data.repo.PlatformRepository
 import com.rommmobile.app.data.repo.Session
@@ -103,7 +102,6 @@ class OnboardingViewModel @Inject constructor(
     private val settings: SettingsStore,
     private val platforms: PlatformRepository,
     private val mapping: MappingRepository,
-    private val localLibrary: LocalLibraryRepository,
     private val log: FileLogger,
 ) : ViewModel() {
 
@@ -314,7 +312,6 @@ class OnboardingViewModel @Inject constructor(
     fun finish(onDone: () -> Unit, withoutStorage: Boolean = false) = viewModelScope.launch {
         if (withoutStorage) settings.setStorageRoot(null)
         settings.setOnboardingDone(true)
-        if (!withoutStorage) launch { runCatching { localLibrary.rescanAll() } }
         onDone()
     }
 
