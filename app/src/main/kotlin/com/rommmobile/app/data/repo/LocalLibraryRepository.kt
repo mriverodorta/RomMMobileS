@@ -61,8 +61,17 @@ class LocalLibraryRepository @Inject constructor(
     fun allFiles(): Flow<List<LocalFileEntity>> = dao.observeAll()
     fun summary(): Flow<List<LocalSummaryRow>> = dao.observeSummary()
 
-    suspend fun isPresent(platformSlug: String, fileName: String): Boolean =
-        dao.countByKey(platformSlug, Rom.nameKeyOf(fileName)) > 0
+    suspend fun isPresent(rom: Rom): Boolean {
+        if (dao.countByKey(rom.platformSlug, rom.nameKey) > 0) return true
+        // Earlier releases indexed the actual filename of a nested ROM.
+        val originalKey = rom.originalSingleFileName?.let(Rom::nameKeyOf) ?: return false
+        return originalKey != rom.nameKey && dao.countByKey(rom.platformSlug, originalKey) > 0
+    }
+
+    suspend fun ownsFile(slug: String, key: String, dir: String, fileName: String): Boolean =
+        entriesFor(slug, key).any {
+            !it.isDirectory && it.relPath.equals("$dir/$fileName".trimStart('/'), ignoreCase = true)
+        }
 
     /**
      * Rebuilds the whole index. [extraDirs] carries slug -> folders for platforms that have no
@@ -110,14 +119,17 @@ class LocalLibraryRepository @Inject constructor(
                     val relPath = if (relDir.isEmpty()) f.name else "$relDir/${f.name}"
                     if (f.isDirectory && runCatching { gw.list(relPath).none { !isSidecar(it.name) } }.getOrDefault(false)) continue
                     seen += f.name
+                    val installed = previous[f.name]?.takeIf {
+                        it.downloadedByApp && it.relPath == relPath && (f.isDirectory || it.sizeBytes == f.sizeBytes)
+                    }
                     rows += LocalFileEntity(
                         platformSlug = platformSlug,
                         fileName = f.name,
-                        nameKey = Rom.nameKeyOf(f.name),
+                        nameKey = installed?.nameKey ?: if (f.isDirectory) f.name.lowercase().trim() else Rom.nameKeyOf(f.name),
                         sizeBytes = f.sizeBytes,
                         relPath = relPath,
                         isDirectory = f.isDirectory,
-                        downloadedByApp = previous[f.name]?.downloadedByApp ?: false,
+                        downloadedByApp = installed != null,
                         verifiedAt = now,
                     )
                 }
@@ -138,13 +150,16 @@ class LocalLibraryRepository @Inject constructor(
     }
 
     /** Called by the download engine right after a successful move: instant badge, no rescan. */
-    suspend fun registerDownloaded(platformSlug: String, relPath: String, fileName: String, sizeBytes: Long, isDirectory: Boolean) {
+    suspend fun registerDownloaded(
+        platformSlug: String, relPath: String, fileName: String, sizeBytes: Long, isDirectory: Boolean,
+        sourceNameKey: String? = null,
+    ) = scanLock.withLock {
         dao.upsertAll(
             listOf(
                 LocalFileEntity(
                     platformSlug = platformSlug,
                     fileName = fileName,
-                    nameKey = Rom.nameKeyOf(fileName),
+                    nameKey = sourceNameKey ?: Rom.nameKeyOf(fileName),
                     sizeBytes = sizeBytes,
                     relPath = relPath,
                     isDirectory = isDirectory,

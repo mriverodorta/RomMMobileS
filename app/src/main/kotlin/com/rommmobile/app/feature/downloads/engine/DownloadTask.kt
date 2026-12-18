@@ -129,15 +129,20 @@ class DownloadTask(
                     else -> null
                 }
                 val total = declaredTotal ?: entity.totalBytes
-                val fileName = downloadFileNameForResponse(
-                    entity.fileName,
-                    r.header("Content-Disposition"),
-                    hasMd5 = entity.md5 != null,
-                    preserveOriginal = entity.preserveOriginalFilename,
-                )
-                if (fileName != entity.fileName) {
-                    dao.setFileName(entity.id, fileName)
-                    entity = entity.copy(fileName = fileName)
+                // The queue already has the destination name, including the correct extension.
+                // Content-Disposition may contain only a display title, even on a resumed request.
+                // Older queue records still need the response-name fallback.
+                if (entity.kind == DownloadKind.ROM && entity.sourceNameKey == null) {
+                    val fileName = downloadFileNameForResponse(
+                        entity.fileName,
+                        r.header("Content-Disposition"),
+                        hasMd5 = entity.md5 != null,
+                        preserveOriginal = entity.preserveOriginalFilename,
+                    )
+                    if (fileName != entity.fileName) {
+                        dao.setFileName(entity.id, fileName)
+                        entity = entity.copy(fileName = fileName)
+                    }
                 }
                 if (total > 0) dao.setProgress(entity.id, existing, total)
                 entity = entity.copy(totalBytes = total)
@@ -259,14 +264,18 @@ class DownloadTask(
             log.i("Download", "extracted ${res.topLevelNames.size} entries (${res.bytesWritten} bytes)")
             part.delete()
             resultPath = gateway.displayPath(relDir)
+            val entries = gateway.list(relDir).associateBy { it.name }
             for (name in res.topLevelNames) {
-                val isDir = gateway.list(relDir).firstOrNull { it.name == name }?.isDirectory ?: false
-                localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, name), name, if (isDir) 0 else gateway.sizeOf(relDir, name), isDir)
+                val isDir = entries[name]?.isDirectory ?: false
+                localLibrary.registerDownloaded(
+                    entity.platformSlug, joinRel(relDir, name), name, if (isDir) 0 else gateway.sizeOf(relDir, name),
+                    isDir, entity.sourceNameKey,
+                )
             }
             // A folder-per-game download counts as one present game under its folder name too.
             if (relDir.contains('/')) {
                 val folder = relDir.substringAfterLast('/')
-                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true)
+                localLibrary.registerDownloaded(entity.platformSlug, relDir, folder, 0, true, entity.sourceNameKey)
             }
         } else {
             dao.setState(entity.id, DownloadState.MOVING)
@@ -275,13 +284,18 @@ class DownloadTask(
             if (firmware) {
                 if (!publishFirmware(gateway, part, entity.fileName, entity.id)) return TaskOutcome.Failed("move_failed", retryable = true)
             } else {
+                if (entity.sourceNameKey != null && gateway.exists(relDir, entity.fileName) &&
+                    !localLibrary.ownsFile(entity.platformSlug, entity.sourceNameKey, relDir, entity.fileName)
+                ) {
+                    return TaskOutcome.Failed("name_taken", retryable = false)
+                }
                 if (!gateway.moveIn(part, relDir, entity.fileName)) return TaskOutcome.Failed("move_failed", retryable = true)
                 val actual = gateway.sizeOf(relDir, entity.fileName)
                 if (actual != expected) {
                     gateway.delete(relDir, entity.fileName)
                     return TaskOutcome.Failed("move_size_mismatch", retryable = true)
                 }
-                localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false)
+                localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false, entity.sourceNameKey)
                 if (relDir.contains('/')) {
                     localLibrary.registerDownloaded(entity.platformSlug, relDir, relDir.substringAfterLast('/'), 0, true)
                 }

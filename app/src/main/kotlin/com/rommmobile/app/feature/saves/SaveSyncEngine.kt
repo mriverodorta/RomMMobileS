@@ -16,6 +16,7 @@ import com.rommmobile.app.core.storage.FileInfo
 import com.rommmobile.app.core.storage.normalizeFolderName
 import com.rommmobile.app.core.util.FileLogger
 import com.rommmobile.app.data.api.RomDto
+import com.rommmobile.app.data.repo.titleFileName
 import com.rommmobile.app.data.api.RommApi
 import com.rommmobile.app.data.api.RommSaveApi
 import com.rommmobile.app.data.api.SaveSyncCompletion
@@ -66,6 +67,14 @@ internal fun syncRomFileName(rom: RomDto): String? = when {
         ?.takeIf { it.sha1Hash != null && it.sha1Hash.equals(rom.sha1Hash, ignoreCase = true) }
         ?.fileName
     else -> null
+}
+
+/** Include the filename used by the title-naming option. Matching still requires the ROM hash. */
+internal fun syncRomFileNames(rom: RomDto): Set<String> {
+    val original = syncRomFileName(rom) ?: return emptySet()
+    val title = rom.name?.takeIf { it.isNotBlank() } ?: rom.fsNameNoTags
+        ?: rom.fsNameNoExt ?: rom.fsName?.substringBeforeLast('.') ?: original.substringBeforeLast('.')
+    return setOf(original, titleFileName(title, original))
 }
 
 private val standaloneRecency = compareBy<SaveSyncDetails> { it.updatedAt ?: it.createdAt }.thenBy { it.id }
@@ -146,6 +155,7 @@ class SaveSyncEngine @Inject constructor(
     ) {
         val core: String get() = checkNotNull(launch.core)
         val emulator: String get() = "retroarch-$core"
+        val serverStem: String get() = checkNotNull(syncRomFileName(rom)).substringBeforeLast('.')
 
         fun destination(suffix: String): String? {
             val root = (if (suffix.startsWith(".state")) launch.states else launch.saves) ?: return null
@@ -337,7 +347,7 @@ class SaveSyncEngine @Inject constructor(
                     val slotKey = game.rom.id to slot
                     local[slotKey] = LocalVersion(file, snapshot.hash)
                     val version = localVersionTime(account, game.rom.id, slot, snapshot)
-                    SaveSyncFile(game.rom.id, file.name, slot, game.emulator, snapshot.hash,
+                    SaveSyncFile(game.rom.id, game.serverStem + suffix, slot, game.emulator, snapshot.hash,
                         Instant.ofEpochMilli(version).toString(), snapshot.bytes.size.toLong())
                 }
             }
@@ -716,7 +726,7 @@ class SaveSyncEngine @Inject constructor(
                     val legacy = knownSaves.filter { !it.missing && it.slot == legacySlot && it.emulator == game.emulator }
                     val legacyHead = if (suffix == ".srm") legacy.latestBatteryVersion() else
                         legacy.maxWithOrNull(compareBy<SaveSyncDetails> { it.updatedAt }.thenBy { it.id })
-                    val history = rommSaveHistory(if (state) knownStates else knownSaves, game.stem, core, suffix)
+                    val history = rommSaveHistory(if (state) knownStates else knownSaves, game.serverStem, core, suffix)
                     val canonicalHead = history.firstOrNull()
                     val fromLegacy = canonicalHead == null && common == null && legacyHead != null
                     val remote = canonicalHead ?: legacyHead.takeIf { fromLegacy }
@@ -738,7 +748,7 @@ class SaveSyncEngine @Inject constructor(
                         suspend fun unchangedRemote(): Boolean {
                             sameAccount()
                             val rows = if (state) saves.stateVersions(listOf(game.rom.id)) else saves.history(game.rom.id)
-                            val head = rommSaveHistory(rows, game.stem, core, suffix).firstOrNull()
+                            val head = rommSaveHistory(rows, game.serverStem, core, suffix).firstOrNull()
                             if (head?.id != canonicalHead?.id || head?.updatedAt != canonicalHead?.updatedAt ||
                                 head?.hash != canonicalHead?.hash) return false
                             if (!fromLegacy) return true
@@ -784,7 +794,7 @@ class SaveSyncEngine @Inject constructor(
                                     val slot = "autosave".takeIf { suffix == ".srm" }
                                     val emulator = canonicalHead?.emulator?.takeIf { slot == null } ?: core
                                     saves.upload(game.rom.id, device, null, slot, emulator, version.hash,
-                                        MultipartBody.Part.createFormData("saveFile", target.name, body))
+                                        MultipartBody.Part.createFormData("saveFile", game.serverStem + suffix, body))
                                 }
                                 val savedHash = saved.hash ?: if (state) stateHash(saved) else null
                                 check(savedHash.equals(version.hash, ignoreCase = true)) { "RomM did not confirm the uploaded save hash." }
@@ -960,7 +970,7 @@ class SaveSyncEngine @Inject constructor(
         val stateTargets = local.mapNotNull { it.launch.states?.let { folder -> folder to it.stem.lowercase() } }
             .groupingBy { it }.eachCount()
         val byName = catalog.mapValues { (_, roms) ->
-            roms.mapNotNull { rom -> syncRomFileName(rom)?.let { it to rom } }.groupBy({ it.first }, { it.second })
+            roms.flatMap { rom -> syncRomFileNames(rom).map { it to rom } }.groupBy({ it.first }, { it.second })
         }
         return local.mapNotNull { (file, entry, launch) ->
             val stem = entry.name.substringBeforeLast('.')

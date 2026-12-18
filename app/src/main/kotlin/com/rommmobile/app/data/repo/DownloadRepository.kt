@@ -21,7 +21,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -29,6 +30,8 @@ sealed interface EnqueueResult {
     data class Enqueued(val id: Long, val relDir: String) : EnqueueResult
     data object AlreadyQueued : EnqueueResult
     data object AlreadyPresent : EnqueueResult
+    data object MissingName : EnqueueResult
+    data object NameTaken : EnqueueResult
     data class NeedsFolder(val platform: Platform, val resolution: Resolution) : EnqueueResult
     data object NoRoot : EnqueueResult
     data object NotConfigured : EnqueueResult
@@ -52,46 +55,37 @@ class DownloadRepository @Inject constructor(
     fun observeOpen(): Flow<List<DownloadEntity>> = dao.observeOpen()
     fun observeOpenForRom(romId: Int): Flow<List<DownloadEntity>> = dao.observeOpenForRom(romId)
     suspend fun recent(limit: Int) = dao.recent(limit)
+    private val enqueueLock = Mutex()
 
     /**
      * The "press download, done" path. Returns [EnqueueResult.NeedsFolder] only when the
      * platform has no folder yet, which the UI resolves with a single confirmation.
      */
     suspend fun enqueueRom(rom: Rom, force: Boolean = false): EnqueueResult {
-        val base = serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
+        serverStore.config.value.activeUrl ?: return EnqueueResult.NotConfigured
+        // Paged lists omit files. Fetch details only for the item being downloaded.
+        val source = if (!rom.hasMultipleFiles && rom.files.isEmpty()) roms.detail(rom.id).getOrNull() ?: rom else rom
+        return enqueueLock.withLock { enqueueResolved(source, force) }
+    }
+
+    private suspend fun enqueueResolved(rom: Rom, force: Boolean): EnqueueResult {
+        if (dao.observeOpenForRom(rom.id).first().isNotEmpty()) return EnqueueResult.AlreadyQueued
         val platform = platforms.byId(rom.platformId) ?: Platform(rom.platformId, rom.platformSlug, rom.platformSlug, rom.platformName, 0, 0, 0)
         val relDir = when (val res = mapping.resolve(platform)) {
             is Resolution.Resolved -> res.mapping.relDir
             Resolution.NoRoot -> return EnqueueResult.NoRoot
             else -> return EnqueueResult.NeedsFolder(platform, res)
         }
-        if (dao.observeOpenForRom(rom.id).first().isNotEmpty()) return EnqueueResult.AlreadyQueued
         val s = settings.snapshot()
-        // Library cards can omit file records. Fetch the detail before choosing a name,
-        // since fs_name may identify a directory rather than a downloadable file.
-        val sourceRom = if (s.preserveOriginalRomFilenames && !rom.hasMultipleFiles && rom.files.isEmpty()) {
-            roms.detail(rom.id).getOrNull() ?: rom
-        } else rom
-        val source = sourceRom.downloadSource(s.preserveOriginalRomFilenames)
-        val fileName = source.fileName
-        if (!force) {
-            val names = if (s.preserveOriginalRomFilenames) setOf(rom.fsName, fileName) else setOf(rom.fsName)
-            if (names.any { localLibrary.isPresent(rom.platformSlug, it) }) return EnqueueResult.AlreadyPresent
-        }
-
-        dao.byRomAndName(rom.id, fileName)?.let { existing ->
-            when {
-                !existing.state.isTerminal -> return EnqueueResult.AlreadyQueued
-                existing.state == DownloadState.COMPLETED && !force -> return EnqueueResult.AlreadyPresent
-                else -> dao.delete(existing.id)
-            }
-        }
-
-        val folderPerGame = source.generatedArchive && rom.platformSlug in s.folderPerGameSlugs
+        // Arcade cores identify ROM sets by filename, even when title naming is selected.
+        val preserveName = s.preserveOriginalRomFilenames || rom.platformSlug in NEVER_EXTRACT_SLUGS
+        val fileName = rom.downloadFileName(preserveName) ?: return EnqueueResult.MissingName
+        if (!force && localLibrary.isPresent(rom)) return EnqueueResult.AlreadyPresent
+        val folderPerGame = rom.hasMultipleFiles && rom.platformSlug in s.folderPerGameSlugs
         val targetRelDir = if (folderPerGame) "$relDir/${sanitizeFolder(rom.fsNameNoExt)}" else relDir
         val ext = fileName.substringAfterLast('.', "").lowercase()
         val extract = when {
-            source.generatedArchive -> true // server-made zip with the .m3u: must be unpacked to be playable
+            rom.hasMultipleFiles -> true // server-made zip with the .m3u: must be unpacked to be playable
             // An arcade zip IS the romset: MAME/FBNeo load it as one file and unpacking breaks
             // the game. The user's per-platform override still wins over this default.
             rom.platformSlug in NEVER_EXTRACT_SLUGS -> s.extractOverrides[rom.platformSlug] ?: false
@@ -99,6 +93,23 @@ class DownloadRepository @Inject constructor(
             ext == "7z" -> s.extractOverrides[rom.platformSlug] ?: s.autoExtract7z
             else -> false
         }
+        if (!extract || ext !in setOf("zip", "7z")) {
+            if (dao.hasOpenTarget(targetRelDir, fileName)) return EnqueueResult.NameTaken
+            val gateway = mapping.gateway() ?: return EnqueueResult.NoRoot
+            val exists = try {
+                withContext(Dispatchers.IO) { gateway.exists(targetRelDir, fileName) }
+            } catch (_: SecurityException) {
+                return EnqueueResult.NoRoot
+            } catch (_: java.io.IOException) {
+                return EnqueueResult.NoRoot
+            }
+            if (exists) {
+                if (!localLibrary.ownsFile(rom.platformSlug, rom.nameKey, targetRelDir, fileName)) return EnqueueResult.NameTaken
+                if (!force) return EnqueueResult.AlreadyPresent
+            }
+        }
+        // A completed queue row can outlive a file deleted from the device.
+        dao.byRomAndName(rom.id, fileName)?.let { dao.delete(it.id) }
         // Relative on purpose: the host is resolved when the download actually runs, so a queue
         // built on the LAN still works after the app falls back to the remote address.
         val url = "api/roms/${rom.id}/content/" + java.net.URLEncoder.encode(rom.fsName, "UTF-8").replace("+", "%20")
@@ -111,6 +122,7 @@ class DownloadRepository @Inject constructor(
             DownloadEntity(
                 kind = DownloadKind.ROM,
                 romId = rom.id,
+                sourceNameKey = rom.nameKey,
                 title = rom.name,
                 platformSlug = rom.platformSlug,
                 platformName = rom.platformName,
@@ -125,9 +137,9 @@ class DownloadRepository @Inject constructor(
                 attempt = 0,
                 priority = 0,
                 notBefore = 0,
-                md5 = sourceRom.md5.takeUnless { source.generatedArchive },
-                sha1 = sourceRom.sha1.takeUnless { source.generatedArchive },
-                crc = sourceRom.crc.takeUnless { source.generatedArchive },
+                md5 = rom.md5.takeUnless { rom.hasMultipleFiles },
+                sha1 = rom.sha1.takeUnless { rom.hasMultipleFiles },
+                crc = rom.crc.takeUnless { rom.hasMultipleFiles },
                 coverSmallPath = rom.coverSmall,
                 resultPath = null,
                 createdAt = now,
@@ -203,17 +215,5 @@ class DownloadRepository @Inject constructor(
         name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim().trimEnd('.').ifEmpty { "game" }
 }
 
-internal data class RomDownloadSource(val fileName: String, val generatedArchive: Boolean)
-
 internal val Rom.originalSingleFileName: String?
     get() = files.singleOrNull()?.fileName?.takeIf(::isDownloadFilename)
-
-internal fun Rom.downloadSource(preserveOriginal: Boolean): RomDownloadSource {
-    val generatedArchive = hasMultipleFiles || (preserveOriginal && files.size > 1)
-    val fileName = when {
-        generatedArchive -> "$fsNameNoExt.zip"
-        preserveOriginal -> originalSingleFileName ?: fsName
-        else -> downloadFileName
-    }
-    return RomDownloadSource(fileName, generatedArchive)
-}

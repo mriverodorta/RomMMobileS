@@ -21,6 +21,7 @@ android {
         manifestPlaceholders["leanbackRequired"] = "false"
         buildConfigField("boolean", "ALL_FILES_ACCESS_AVAILABLE", "true")
         buildConfigField("boolean", "DIRECT_HTTP_AVAILABLE", "true")
+        buildConfigField("boolean", "GITHUB_UPDATES_AVAILABLE", "false")
         vectorDrawables.useSupportLibrary = true
         // Only ship resources for the locales we actually translate.
         resourceConfigurations += listOf("en", "it")
@@ -28,6 +29,7 @@ android {
 
     buildTypes {
         release {
+            buildConfigField("boolean", "GITHUB_UPDATES_AVAILABLE", "true")
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
@@ -44,6 +46,7 @@ android {
                 providers.gradleProperty("rommmobilesTvOnly").map { it.toBooleanStrict() }.getOrElse(false).toString()
             buildConfigField("boolean", "ALL_FILES_ACCESS_AVAILABLE", "false")
             buildConfigField("boolean", "DIRECT_HTTP_AVAILABLE", "false")
+            buildConfigField("boolean", "GITHUB_UPDATES_AVAILABLE", "false")
         }
     }
 

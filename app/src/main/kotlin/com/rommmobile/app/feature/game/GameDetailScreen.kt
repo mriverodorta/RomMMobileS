@@ -79,6 +79,7 @@ import com.rommmobile.app.data.db.DownloadState
 import com.rommmobile.app.data.repo.DownloadRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
 import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.originalFileName
 import com.rommmobile.app.data.repo.RomRepository
 import com.rommmobile.app.data.repo.originalSingleFileName
 import com.rommmobile.app.feature.downloads.DownloadMiniBar
@@ -111,7 +112,7 @@ sealed interface GameUiState {
 
 private fun Rom.installedNameKey(keys: Set<String>): String? {
     val originalKey = originalSingleFileName?.let { Rom.nameKeyOf(it) }
-    return originalKey?.takeIf(keys::contains) ?: nameKey.takeIf(keys::contains)
+    return nameKey.takeIf(keys::contains) ?: originalKey?.takeIf(keys::contains)
 }
 
 @HiltViewModel
@@ -377,7 +378,7 @@ private fun InfoColumn(
         Text(stringResource(R.string.download_no_tv_folder_picker), style = MaterialTheme.typography.bodyMedium)
     }
     Spacer(Modifier.height(6.dp))
-    Text(rom.originalSingleFileName ?: rom.fsName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
+    Text(rom.originalFileName() ?: rom.fsName, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceMuted)
     if (rom.hasMultipleFiles) {
         Text(stringResource(R.string.detail_multi_file, rom.files.size), style = MaterialTheme.typography.bodySmall, color = colors.accent)
     }

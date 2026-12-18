@@ -53,6 +53,8 @@ class EnqueueController @Inject constructor(
             is EnqueueResult.Enqueued -> toaster.show(context.getString(R.string.toast_enqueued, r.relDir))
             EnqueueResult.AlreadyQueued -> toaster.show(context.getString(R.string.toast_already_queued))
             EnqueueResult.AlreadyPresent -> _confirmRedownload.value = rom
+            EnqueueResult.MissingName -> toaster.show(context.getString(R.string.rom_name_missing), isError = true)
+            EnqueueResult.NameTaken -> toaster.show(context.getString(R.string.rom_name_taken), isError = true)
             is EnqueueResult.NeedsFolder -> _pending.value = PendingFolder(rom, r.platform, r.resolution)
             EnqueueResult.NoRoot -> toaster.show(
                 context.getString(if (noTvFolderPicker) R.string.download_no_tv_folder_picker else R.string.toast_no_root),

@@ -31,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.res.stringResource
 import androidx.navigation.NavDestination.Companion.hasRoute
 import androidx.navigation.compose.currentBackStackEntryAsState
+import com.rommmobile.app.BuildConfig
 import com.rommmobile.app.R
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -38,6 +39,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
@@ -59,6 +61,8 @@ import com.rommmobile.app.feature.settings.FolderMappingsScreen
 import com.rommmobile.app.feature.settings.LocalLibraryScreen
 import com.rommmobile.app.feature.settings.SettingsScreen
 import com.rommmobile.app.feature.settings.SaveSyncSettingsScreen
+import com.rommmobile.app.feature.update.UpdateDialog
+import com.rommmobile.app.feature.update.UpdateViewModel
 
 @Composable
 fun RomMRoot(intentEpoch: Int = 0) {
@@ -104,6 +108,7 @@ private fun UsageAccessPrompt() {
 @Composable
 private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch: Int) {
     val navController = rememberNavController()
+    val updates: UpdateViewModel? = if (BuildConfig.GITHUB_UPDATES_AVAILABLE) hiltViewModel() else null
     val context = LocalContext.current
     val margin = LocalScreenMargin.current
 
@@ -183,12 +188,19 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
         popExitTransition = { androidx.compose.animation.fadeOut(androidx.compose.animation.core.tween(120)) },
     ) {
         composable<OnboardingRoute> {
-            OnboardingScreen(onDone = { navController.navigate(HomeRoute) { popUpTo(0) { inclusive = true } } })
+            OnboardingScreen(
+                onCheckUpdates = { updates?.check() },
+                onDone = { navController.navigate(HomeRoute) { popUpTo(0) { inclusive = true } } },
+            )
         }
         composable<LoginRoute> {
             LoginScreen(onDone = { navController.navigate(HomeRoute) { popUpTo(0) { inclusive = true } } })
         }
         composable<HomeRoute> {
+            LifecycleResumeEffect(updates) {
+                updates?.check(automatic = true)
+                onPauseOrDispose { }
+            }
             MainScaffold(
                 appVm = appVm,
                 onOpenLibrary = { route -> gate.go(route) },
@@ -220,6 +232,7 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
         composable<DownloadsRoute> { DownloadsScreen(onBack = { gate.pop() }) }
         composable<SettingsRoute> {
             SettingsScreen(
+                onCheckUpdates = { updates?.check() },
                 onBack = { gate.pop() },
                 onOpenMappings = { gate.go(FolderMappingsRoute) },
                 onOpenDiagnostics = { gate.go(DiagnosticsRoute) },
@@ -238,6 +251,7 @@ private fun AppNavHost(appVm: AppViewModel, start: StartDestination, intentEpoch
         composable<FirmwareRoute> { FirmwareScreen(onBack = { gate.pop() }) }
         composable<ButtonMapRoute> { ButtonMapScreen(onBack = { gate.pop() }) }
     }
+    if (updates != null) UpdateDialog(updates)
 }
 
 /** See the note in AppNavHost: one navigation per transition, the rest are dropped. */

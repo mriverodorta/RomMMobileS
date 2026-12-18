@@ -28,6 +28,8 @@
     <uses-feature android:name="android.hardware.gamepad" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="${leanbackRequired}" />
 
+    <uses-feature android:name="android.hardware.wifi" android:required="false" />
+
     <queries>
         <package android:name="org.es_de.frontend" />
         <package android:name="com.retroarch" />
@@ -41,6 +43,16 @@
         <intent>
             <action android:name="android.intent.action.MAIN" />
             <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT_TREE" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_APP_ALL_FILES_ACCESS_PERMISSION" />
+            <data android:scheme="package" />
+        </intent>
+        <intent>
+            <action android:name="android.settings.MANAGE_ALL_FILES_ACCESS_PERMISSION" />
         </intent>
     </queries>
 
@@ -93,7 +105,7 @@
             </intent-filter>
         </receiver>
 
-        <!-- Log export via share sheet. -->
+        <!-- Log export and read-only access to the verified update for Android's installer. -->
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

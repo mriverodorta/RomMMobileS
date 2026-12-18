@@ -2,8 +2,7 @@ package com.rommmobile.app
 
 import com.rommmobile.app.data.api.RomDto
 import com.rommmobile.app.data.api.RomFileDto
-import com.rommmobile.app.data.repo.RomDownloadSource
-import com.rommmobile.app.data.repo.downloadSource
+import com.rommmobile.app.data.repo.downloadFileName
 import com.rommmobile.app.data.repo.toEntity
 import com.rommmobile.app.data.repo.toModel
 import com.rommmobile.app.feature.downloads.engine.downloadFileNameForResponse
@@ -52,8 +51,8 @@ class DownloadFilenameTest {
             files = listOf(RomFileDto(10, fileName = original, category = "game")),
         ).toEntity(Json, 0).toModel(null, Json)
 
-        assertEquals(RomDownloadSource(original, false), rom.downloadSource(preserveOriginal = true))
-        assertEquals(RomDownloadSource("Kirby - Power Paintbrush", false), rom.downloadSource(preserveOriginal = false))
+        assertEquals(original, rom.downloadFileName(preserveOriginal = true))
+        assertEquals("Kirby Power Paintbrush.nds", rom.downloadFileName(preserveOriginal = false))
     }
 
     @Test
@@ -66,7 +65,8 @@ class DownloadFilenameTest {
             files = listOf(RomFileDto(10, fileName = original), RomFileDto(11, fileName = "Manual.pdf")),
         ).toEntity(Json, 0).toModel(null, Json)
 
-        assertEquals(RomDownloadSource("Kirby - Canvas Curse (USA).zip", true), rom.downloadSource(preserveOriginal = true))
+        assertEquals(true, rom.hasMultipleFiles)
+        assertEquals("Kirby - Canvas Curse (USA).zip", rom.downloadFileName(preserveOriginal = true))
     }
 
     @Test

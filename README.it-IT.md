@@ -1,6 +1,6 @@
 # RomMMobile
 
-🇬🇧 English version: [github.com/pippopapera/RomMMobile](https://github.com/pippopapera/RomMMobile)
+🇬🇧 English version: [github.com/mriverodorta/RomMMobileS](https://github.com/mriverodorta/RomMMobileS)
 
 App Android per **[RomM](https://romm.app)**, il gestore di ROM self-hosted. Sfoglia la libreria del tuo server e **scarica i giochi direttamente nella cartella giusta del frontend che usi già** (ES-DE, Daijishō, Pegasus e altri). Pensata per i palmari Android con pad integrato: si usa tutta senza toccare lo schermo. Quack.
 
@@ -25,16 +25,24 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
 
 ## Installazione
 
-1. Scarica l'ultimo APK dalla [pagina delle release](https://github.com/pippopapera/RomMMobile/releases).
+1. Scarica l'ultimo APK dalla [pagina delle release](https://github.com/mriverodorta/RomMMobileS/releases).
 2. Copialo sul dispositivo e aprilo (serve il permesso "installa app sconosciute" per il file manager che usi). Sconosciuta ad Android, non a te.
-3. Al primo avvio la procedura guidata ti chiede, in ordine:
+3. Al primo avvio segui la procedura guidata.
+   - In **Controlli** puoi configurare il pad e cercare aggiornamenti per l’app.
    - **Server**: l'indirizzo di RomM (`http://ip:porta` in casa, oppure il dominio HTTPS). L'app lo prova subito e mostra la versione del server.
    - **Accesso**: utente e password, oppure un token client generato da RomM (anche via QR).
    - **Frontend**: quale launcher usi, per sapere come chiamare le cartelle.
    - **Cartella ROM**: la radice dove il frontend legge i giochi (ad esempio `ROMs` sulla SD).
+   - In **Nomi dei file** puoi usare il titolo del gioco con l’estensione originale (scelta predefinita) o mantenere il nome originale della ROM.
    - **Riepilogo**: la tabella piattaforma → cartella, già compilata con quello che ha trovato.
 
-Tutto è modificabile in seguito da **Impostazioni**.
+Puoi cambiare la scelta in **Impostazioni → Download**. Il nome originale conserva regione, revisione e indicazioni sulle patch. La scelta vale per i nuovi download in coda. I file già presenti e i nomi dei file dentro gli archivi restano invariati.
+
+## Aggiornamenti
+
+Nelle versioni GitHub di RomMMobileS con aggiornamenti integrati puoi cercare le release in **Impostazioni → Aggiornamenti app**. Puoi attivare il controllo automatico, al massimo una volta ogni 24 ore. La versione Google Play riceve gli aggiornamenti tramite Google Play.
+
+Tocca **Scarica** per ricevere l’APK. L’app ne verifica dimensioni, SHA-256, nome del pacchetto, versione e firma. Se Android lo richiede, abilita **Consenti da questa fonte** per RomMMobileS, torna all’app e conferma l’aggiornamento.
 
 ## Comandi dal pad
 
@@ -88,7 +96,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Stato
 
-Versione **1.0.3**, in sviluppo attivo. Funzionano libreria, installati, download, mapping cartelle, firmware e navigazione da pad. Non ancora fatto: scrittura di `gamelist.xml` per il frontend, sincronizzazione di collezioni e salvataggi.
+RomMMobileS è in sviluppo attivo. Per l’ultima versione pubblicata, consulta le [release](https://github.com/mriverodorta/RomMMobileS/releases). L’app supporta anche la sincronizzazione di salvataggi e stati.
 
 Segnalazioni e proposte: apri una issue su questo repository. Se vedi una scimmia a tre teste dietro di te, allega uno screenshot.
 

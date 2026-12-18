@@ -60,7 +60,7 @@ fun RootChooserDialog(
     val colors = RommTheme.colors
     var allFiles by remember { mutableStateOf(StorageLocations.hasAllFilesAccess(context)) }
     var manual by remember { mutableStateOf("") }
-    var manualError by remember { mutableStateOf<String?>(null) }
+    var manualError by remember { mutableStateOf<Int?>(null) }
     val canPick = remember { StorageLocations.canOpenTree(context) }
     val canUsePath = !canPick && BuildConfig.ALL_FILES_ACCESS_AVAILABLE
 
@@ -96,8 +96,8 @@ fun RootChooserDialog(
             } else if (canUsePath) {
                 val f = File(manual.trim())
                 when {
-                    manual.isBlank() -> manualError = context.getString(R.string.root_manual_empty)
-                    !(f.isDirectory || f.mkdirs()) -> manualError = context.getString(R.string.root_manual_invalid)
+                    manual.isBlank() -> manualError = R.string.root_manual_empty
+                    !(f.isDirectory || f.mkdirs()) -> manualError = R.string.root_manual_invalid
                     else -> onChosen(StorageRoot.Direct(f.absolutePath))
                 }
             } else onDismiss()
@@ -130,7 +130,7 @@ fun RootChooserDialog(
                     singleLine = true,
                     placeholder = { Text("/storage/emulated/0/ROMs") },
                     isError = manualError != null,
-                    supportingText = manualError?.let { { Text(it) } },
+                    supportingText = manualError?.let { { Text(stringResource(it)) } },
                     modifier = Modifier.fillMaxWidth().gamepadTextField(MaterialTheme.shapes.small),
                 )
             }

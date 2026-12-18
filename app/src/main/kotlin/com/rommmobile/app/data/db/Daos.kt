@@ -118,6 +118,9 @@ interface DownloadDao {
     @Query("UPDATE downloads SET downloadedBytes = :downloaded, totalBytes = :total, updatedAt = :now WHERE id = :id")
     suspend fun setProgress(id: Long, downloaded: Long, total: Long, now: Long = System.currentTimeMillis())
 
+    @Query("SELECT EXISTS(SELECT 1 FROM downloads WHERE targetRelDir = :dir COLLATE NOCASE AND fileName = :name COLLATE NOCASE AND state NOT IN ('COMPLETED','FAILED','CANCELLED','SKIPPED'))")
+    suspend fun hasOpenTarget(dir: String, name: String): Boolean
+
     @Query("UPDATE downloads SET fileName = :fileName WHERE id = :id")
     suspend fun setFileName(id: Long, fileName: String)
 

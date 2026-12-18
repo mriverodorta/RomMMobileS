@@ -104,6 +104,7 @@ class SettingsViewModel @Inject constructor(
     fun setConcurrency(n: Int) = viewModelScope.launch { store.setConcurrency(n) }
     fun setWifiOnly(v: Boolean) = viewModelScope.launch { store.setWifiOnly(v) }
     fun setPreserveOriginalRomFilenames(v: Boolean) = viewModelScope.launch { store.setPreserveOriginalRomFilenames(v) }
+    fun setCheckForUpdates(enabled: Boolean) = viewModelScope.launch { store.setCheckForUpdates(enabled) }
     fun setExtractZip(v: Boolean) = viewModelScope.launch { store.setAutoExtractZip(v) }
     fun setExtract7z(v: Boolean) = viewModelScope.launch { store.setAutoExtract7z(v) }
     fun setMargin(v: Int) = viewModelScope.launch { store.setScreenMargin(v) }
@@ -123,6 +124,7 @@ class SettingsViewModel @Inject constructor(
 
 @Composable
 fun SettingsScreen(
+    onCheckUpdates: () -> Unit,
     onBack: () -> Unit,
     onOpenMappings: () -> Unit,
     onOpenDiagnostics: () -> Unit,
@@ -233,7 +235,12 @@ fun SettingsScreen(
                     }
                 },
             )
+            if (BuildConfig.GITHUB_UPDATES_AVAILABLE) SectionHeader(stringResource(R.string.update_title))
             SettingRow(stringResource(R.string.settings_version), subtitle = "${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})")
+            if (BuildConfig.GITHUB_UPDATES_AVAILABLE) {
+                SettingRow(stringResource(R.string.update_check), subtitle = stringResource(R.string.update_source), onClick = onCheckUpdates)
+                SwitchRow(stringResource(R.string.update_auto), s.checkForUpdates, vm::setCheckForUpdates, subtitle = stringResource(R.string.update_auto_hint))
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
