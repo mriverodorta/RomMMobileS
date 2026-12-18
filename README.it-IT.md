@@ -28,7 +28,7 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
 1. Scarica l'ultimo APK dalla [pagina delle release](https://github.com/mriverodorta/RomMMobileS/releases).
 2. Copialo sul dispositivo e aprilo (serve il permesso "installa app sconosciute" per il file manager che usi). Sconosciuta ad Android, non a te.
 3. Al primo avvio segui la procedura guidata.
-   - In **Controlli** puoi configurare il pad e cercare aggiornamenti per l’app.
+   - In **Controlli** puoi configurare il pad.
    - **Server**: l'indirizzo di RomM (`http://ip:porta` in casa, oppure il dominio HTTPS). L'app lo prova subito e mostra la versione del server.
    - **Accesso**: utente e password, oppure un token client generato da RomM (anche via QR).
    - **Frontend**: quale launcher usi, per sapere come chiamare le cartelle.
@@ -37,6 +37,10 @@ RomMMobile **non lancia i giochi**: a quello ci pensa il tuo frontend. L'app si 
    - **Riepilogo**: la tabella piattaforma → cartella, già compilata con quello che ha trovato.
 
 Puoi cambiare la scelta in **Impostazioni → Download**. Il nome originale conserva regione, revisione e indicazioni sulle patch. La scelta vale per i nuovi download in coda. I file già presenti e i nomi dei file dentro gli archivi restano invariati.
+
+Se il gioco è già installato, **Scarica di nuovo** chiede conferma e mantiene il nome del file presente sul dispositivo. Se trova più copie o non riesce a identificare con certezza i file da sostituire, RomMMobileS blocca il download e invita a controllare la cartella.
+
+Dopo una reinstallazione, scegli la cartella ROM esistente. RomMMobileS ricostruisce la libreria locale e verifica i file rinominati con gli hash SHA-1 di RomM. Il pulsante di aggiornamento in **Installati** ripete la verifica.
 
 ## Aggiornamenti
 
@@ -96,7 +100,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Stato
 
-RomMMobileS è in sviluppo attivo. Per l’ultima versione pubblicata, consulta le [release](https://github.com/mriverodorta/RomMMobileS/releases). L’app supporta anche la sincronizzazione di salvataggi e stati.
+RomMMobileS **1.0.9** è in sviluppo attivo. Per l’ultima versione pubblicata, consulta le [release](https://github.com/mriverodorta/RomMMobileS/releases). L’app supporta anche la sincronizzazione di salvataggi e stati.
 
 Segnalazioni e proposte: apri una issue su questo repository. Se vedi una scimmia a tre teste dietro di te, allega uno screenshot.
 

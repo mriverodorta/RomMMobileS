@@ -2,7 +2,7 @@
 
 RomMMobileS is an independent fork of [RomMMobile](https://github.com/pippopapera/RomMMobile) for Android handhelds and Android TV. Browse your [RomM](https://romm.app) library and download games into the folders your frontend uses. With ES-DE, you can sync battery saves and save states for RetroArch and supported standalone emulators.
 
-**[Download RomMMobileS 1.0.7 APK](https://github.com/mriverodorta/RomMMobileS/releases/download/rommmobiles-v1.0.7/RomMMobileS-1.0.7.apk)** · [Release notes and SHA-256 checksum](https://github.com/mriverodorta/RomMMobileS/releases/tag/rommmobiles-v1.0.7) · [Privacy policy](https://mriverodorta.github.io/RomMMobileS/privacy/)
+**[Download RomMMobileS 1.0.9 APK](https://github.com/mriverodorta/RomMMobileS/releases/download/rommmobiles-v1.0.9/RomMMobileS-1.0.9.apk)** · [Release notes and SHA-256 checksum](https://github.com/mriverodorta/RomMMobileS/releases/tag/rommmobiles-v1.0.9) · [Privacy policy](https://mriverodorta.github.io/RomMMobileS/privacy/)
 
 🇮🇹 [Original upstream README in Italian](README.it-IT.md)
 
@@ -40,11 +40,13 @@ RomMMobileS is an independent fork of [RomMMobile](https://github.com/pippopaper
 
 You can change the naming option in **Settings → Downloads**. Original names keep region, revision and patch tags. The setting affects newly queued downloads. Existing files and the names of files inside archives stay unchanged.
 
+For installed games, **Download again** asks for confirmation and keeps the file name already on your device. If RomMMobileS finds multiple copies or cannot determine which files to replace, it stops the download and asks you to check the folder.
+
 ## Updates
 
-In GitHub builds with in-app updates, go to **Settings → App updates → Check for updates** to check RomMMobileS releases. Enable automatic checks to check once a day when you open the app. The setup wizard also provides a manual check. The Google Play build receives updates through Google Play.
+In GitHub builds with in-app updates, go to **Settings → App updates → Check for updates** to check RomMMobileS releases. Enable automatic checks to check once a day when you open the app. The Google Play build receives updates through Google Play.
 
-Choose **Download** to fetch the APK. The app verifies the size, SHA-256 digest, package name, version and signing certificates. If Android asks, enable **Allow from this source** for RomMMobileS, return to the app and confirm the update.
+Choose **Download** to fetch the APK. The app verifies the size, SHA-256 digest, package name, version and signing certificates. If Android asks, enable **Allow from this source** for RomMMobileS, return to the app and confirm the update. Install 1.0.9 manually over earlier GitHub releases to get the updater.
 
 The GitHub APK supports HTTPS and local HTTP. It offers **All Files Access** as an option. The separate Google Play build requires HTTPS and uses Android's folder picker.
 
@@ -52,7 +54,9 @@ The GitHub APK supports HTTPS and local HTTP. It offers **All Files Access** as 
 
 Open **Settings → Downloads → Preserve original ROM filenames** to keep the filename from your RomM library, including region, revision, and patch tags. The option is **off by default**. Title naming keeps the original extension. Arcade ROM sets keep their original filenames because their emulators depend on them.
 
-The app applies the setting when you queue a new download. Version 1.0.7 also preserves the filename and extension when RomM stores the ROM inside a game folder. To get the corrected filename for a ROM you downloaded earlier, download it again with the option enabled.
+The app applies the setting when you queue a new download. It preserves the extension for ROMs stored inside game folders on RomM. Keeping existing filenames during replacement protects save filenames and prevents duplicate downloads after switching naming options.
+
+After a reinstall, select your existing ROM folder during setup. RomMMobileS automatically rebuilds its local library and checks title-named ROMs against RomM's SHA-1 hashes. A title shared by several revisions requires a unique hash match. The refresh button in **Installed** rechecks the library, including cached hashes. Title-based recognition requires an available server hash.
 
 ## Set up automatic save and state sync
 
@@ -131,7 +135,7 @@ The reading order is the number order, like the three trials to become a pirate.
 
 ## Building from source
 
-Check out the [release source tag](https://github.com/mriverodorta/RomMMobileS/tree/rommmobiles-v1.0.7) to build the published version. You need JDK 17 and the Android SDK with platform 37 (`setup-android-sdk.ps1` fetches it on Windows). The Gradle wrapper is included.
+Check out the [release source tag](https://github.com/mriverodorta/RomMMobileS/tree/rommmobiles-v1.0.9) to build the published version. You need JDK 17 and the Android SDK with platform 37 (`setup-android-sdk.ps1` fetches it on Windows). The Gradle wrapper is included.
 
 ```bash
 bash gradlew :app:assembleRelease
@@ -147,7 +151,7 @@ Stack: Kotlin 2.3, Jetpack Compose, Hilt, Room, Paging 3, DataStore, Coil 3, OkH
 
 ## Status
 
-Version **1.0.7** is the current GitHub release. See the release notes for the latest changes and upgrade instructions.
+Version **1.0.9** is the current GitHub release. See the release notes for the latest changes and upgrade instructions.
 
 Bug reports and ideas: open an issue on this repository. If you see a three-headed monkey behind you, attach a screenshot.
 

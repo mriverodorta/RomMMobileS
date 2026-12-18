@@ -193,6 +193,7 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         }
         // Clear a stale destination only now that the new content is complete on disk.
         childByName(relDir, name)?.let { existing ->
+            if (existing.isDir) { delete(relDir, tmpName); return false }
             runCatching { DocumentsContract.deleteDocument(resolver, DocumentsContract.buildDocumentUriUsingTree(treeUri, existing.docId)) }
         }
         val tmp = childByName(relDir, tmpName) ?: return false
@@ -245,6 +246,36 @@ class SafFileGateway(private val context: Context, override val root: StorageRoo
         } finally {
             runCatching { delete(toRelDir, temp) }
         }
+    }
+
+    private fun replacementBackup(name: String): String {
+        val hash = java.security.MessageDigest.getInstance("SHA-256").digest(name.lowercase().toByteArray())
+        return ".rommmobiles-rom-previous-" + hash.joinToString("") { "%02x".format(it.toInt() and 0xff) }
+    }
+
+    override fun recoverReplacement(relDir: String, name: String) {
+        val backup = replacementBackup(name)
+        if (childByName(relDir, name) == null) {
+            childByName(relDir, backup)?.takeUnless { it.isDir }?.let { rename(it, name) }
+        }
+    }
+
+    override fun replaceWithin(fromRelDir: String, name: String, toRelDir: String): Boolean {
+        recoverReplacement(toRelDir, name)
+        val existing = childByName(toRelDir, name)?.takeUnless { it.isDir } ?: return false
+        val staged = childByName(fromRelDir, name)?.takeUnless { it.isDir } ?: return false
+        val backup = replacementBackup(name)
+        // Keep the original until publication succeeds. Never replace a previous recovery copy.
+        if (childByName(toRelDir, backup) != null) return false
+        rename(existing, backup)
+        val published = try {
+            moveWithin(fromRelDir, name, toRelDir) && sizeOf(toRelDir, name) == staged.size
+        } catch (failure: Exception) {
+            recoverReplacement(toRelDir, name)
+            throw failure
+        }
+        if (published) delete(toRelDir, backup) else recoverReplacement(toRelDir, name)
+        return published
     }
 
     override fun sizeOf(relDir: String, name: String): Long = childByName(relDir, name)?.size ?: -1L

@@ -17,12 +17,13 @@ import kotlin.coroutines.coroutineContext
  * are preserved. Entries are written under a hidden staging folder first and moved into
  * place only when every member succeeded, so a frontend scanning mid-way sees nothing.
  */
-class Extractor(private val gateway: FileGateway) {
+class Extractor(private val gateway: FileGateway, private val approvedNames: List<String>? = null) {
 
     data class Result(val topLevelNames: List<String>, val bytesWritten: Long)
 
     /** Raised when [abort] asks the extraction to stop; the staging folder is removed first. */
     class Aborted : java.io.IOException("extraction aborted")
+    class Conflict : java.io.IOException("archive destinations changed")
 
     /** [onProgress] estimates compressed member bytes processed. */
     suspend fun extractZip(archive: File, relDir: String, stagingName: String, abort: () -> Boolean, onProgress: (Long) -> Unit): Result {
@@ -126,26 +127,28 @@ class Extractor(private val gateway: FileGateway) {
     }
 
     /**
-     * Publishes the staged entries. If one move fails the ones already published are removed
-     * again: a frontend must never be left with half a game.
+     * Roll back newly created files on failure. During a replacement, successfully
+     * moved files are the only remaining copies and must not be deleted.
      */
     private fun finish(relDir: String, staging: String, top: List<String>, written: Long, files: Map<String, Long> = emptyMap()): Result =
         synchronized(publishLock) {
-        val stagingName = staging.substringAfterLast('/')
-        top.firstOrNull { gateway.exists(relDir, it) }?.let {
-            throw IOException("destination already exists: $it")
+        if (approvedNames != null) {
+            if (top.sorted() != approvedNames || gateway.list(staging).any { it.isDirectory }) throw Conflict()
+            if (gateway.list(relDir).any { it.isDirectory && it.name in top }) throw Conflict()
         }
+        if (top.any { gateway.exists(relDir, it) != (approvedNames != null) }) throw Conflict()
+        val stagingName = staging.substringAfterLast('/')
         val moved = ArrayList<String>(top.size)
         try {
             for (name in top) {
-                if (!gateway.moveWithin(staging, name, relDir)) {
-                    throw IOException("cannot move $name into place")
-                }
+                val published = if (approvedNames == null) gateway.moveWithin(staging, name, relDir)
+                    else gateway.replaceWithin(staging, name, relDir)
+                if (!published) throw IOException("cannot move $name into place")
                 moved += name
             }
             verifySizes(relDir, files)
         } catch (failure: Exception) {
-            moved.forEach { runCatching { gateway.delete(relDir, it) } }
+            if (approvedNames == null) moved.forEach { runCatching { gateway.delete(relDir, it) } }
             throw failure
         }
         gateway.delete(relDir, stagingName)

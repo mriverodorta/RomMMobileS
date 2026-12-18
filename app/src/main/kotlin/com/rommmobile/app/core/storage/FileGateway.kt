@@ -31,6 +31,10 @@ interface FileGateway {
     fun delete(relDir: String, name: String): Boolean
     /** Publishes a new entry between directories under the same root without replacing an existing entry. */
     fun moveWithin(fromRelDir: String, name: String, toRelDir: String): Boolean
+    /** Replaces an explicitly approved existing file with a fully staged file. */
+    fun replaceWithin(fromRelDir: String, name: String, toRelDir: String): Boolean = false
+    /** Restore an interrupted replacement whose destination has not yet been published. */
+    fun recoverReplacement(relDir: String, name: String) = Unit
     fun sizeOf(relDir: String, name: String): Long
     fun freeSpaceBytes(): Long
     fun displayPath(relDir: String): String

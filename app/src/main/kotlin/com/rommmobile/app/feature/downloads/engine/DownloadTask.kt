@@ -14,6 +14,10 @@ import com.rommmobile.app.data.db.DownloadKind
 import com.rommmobile.app.data.db.DownloadState
 import com.rommmobile.app.data.mapping.MappingRepository
 import com.rommmobile.app.data.repo.LocalLibraryRepository
+import com.rommmobile.app.data.repo.Rom
+import com.rommmobile.app.data.repo.RomReplacement
+import com.rommmobile.app.data.repo.permits
+import kotlinx.serialization.json.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
@@ -76,6 +80,7 @@ class DownloadTask(
         val part = partFile(entity.id)
         try {
             val gateway = gatewayFor(entity) ?: return@withContext TaskOutcome.Failed("no_root", retryable = false)
+            destinationConflict(entity, gateway)?.let { return@withContext it }
             dao.setState(entity.id, DownloadState.DOWNLOADING)
             publish(DownloadProgress(entity.id, entity.downloadedBytes, entity.totalBytes, 0, DownloadState.DOWNLOADING))
 
@@ -221,6 +226,24 @@ class DownloadTask(
         }
     }
 
+    // Both initial and resumed requests must still match the installation the user approved.
+    private suspend fun destinationConflict(entity: DownloadEntity, gateway: FileGateway): TaskOutcome.Failed? {
+        if (entity.kind == DownloadKind.FIRMWARE) return null
+        if (!isDownloadFilename(entity.fileName)) return TaskOutcome.Failed("invalid_filename", retryable = false)
+        // Legacy ROM rows predate the source key. Still check their saved destination.
+        val key = entity.sourceNameKey ?: Rom.nameKeyOf(entity.fileName)
+        val approved = entity.replacementJson?.let { Json.decodeFromString<RomReplacement>(it) }
+        val extract = entity.extract && (Extractor.isZip(entity.fileName) || Extractor.is7z(entity.fileName))
+        val dir = entity.targetRelDir
+        if (approved != null && approved.root == gateway.root.serialize() && approved.dir == dir) {
+            for (name in approved.names) if (isDownloadFilename(name)) gateway.recoverReplacement(dir, name)
+        }
+        val installed = localLibrary.installation(gateway, entity.platformSlug, key, dir, entity.fileName, extract)
+        if (!installed.permits(approved, entity.fileName)) return TaskOutcome.Failed("duplicate_rom", retryable = false)
+        if (!extract && approved == null && gateway.exists(dir, entity.fileName)) return TaskOutcome.Failed("name_taken", retryable = false)
+        return null
+    }
+
     private suspend fun finish(entity: DownloadEntity, part: File, gateway: FileGateway, hasher: Hasher?): TaskOutcome {
         // ---- verify ----
         if (hasher != null) {
@@ -233,6 +256,7 @@ class DownloadTask(
             }
         }
         if (!isDownloadFilename(entity.fileName)) return TaskOutcome.Failed("invalid_filename", retryable = false)
+        destinationConflict(entity, gateway)?.let { return it }
         val firmware = entity.kind == DownloadKind.FIRMWARE
         val relDir = if (firmware) "" else entity.targetRelDir
         if (!gateway.ensureDir(relDir)) return TaskOutcome.Failed("cannot_create_dir", retryable = false)
@@ -243,7 +267,8 @@ class DownloadTask(
             dao.setState(entity.id, DownloadState.EXTRACTING)
             val size = part.length().coerceAtLeast(1)
             log.i("Download", "extracting ${entity.fileName} (${part.length()} downloaded bytes)")
-            val extractor = Extractor(gateway)
+            val approved = entity.replacementJson?.let { Json.decodeFromString<RomReplacement>(it) }
+            val extractor = Extractor(gateway, approved?.names)
             val staging = ".romm-${entity.id}.tmp"
             val onProgress: (Long) -> Unit = { consumed ->
                 publish(DownloadProgress(entity.id, consumed.coerceAtMost(size), size, 0, DownloadState.EXTRACTING))
@@ -254,6 +279,10 @@ class DownloadTask(
                 else extractor.extract7z(part, relDir, staging, abort, onProgress)
             } catch (a: Extractor.Aborted) {
                 return stopOutcome(part, stopReason ?: DownloadState.CANCELLED)
+            } catch (_: Extractor.Conflict) {
+                part.delete()
+                dao.setProgress(entity.id, 0, entity.totalBytes)
+                return TaskOutcome.Failed("duplicate_rom", retryable = false)
             } catch (t: Throwable) {
                 // A broken archive stays broken: keeping the .part would make every retry resume
                 // at EOF, get a 416 and extract the same corrupt bytes forever.
@@ -284,17 +313,20 @@ class DownloadTask(
             if (firmware) {
                 if (!publishFirmware(gateway, part, entity.fileName, entity.id)) return TaskOutcome.Failed("move_failed", retryable = true)
             } else {
-                if (entity.sourceNameKey != null && gateway.exists(relDir, entity.fileName) &&
-                    !localLibrary.ownsFile(entity.platformSlug, entity.sourceNameKey, relDir, entity.fileName)
-                ) {
-                    return TaskOutcome.Failed("name_taken", retryable = false)
+                destinationConflict(entity, gateway)?.let { return it }
+                val stagingName = ".romm-${entity.id}.publish"
+                val staging = joinRel(relDir, stagingName)
+                try {
+                    if (!gateway.moveIn(part, staging, entity.fileName)) return TaskOutcome.Failed("move_failed", retryable = true)
+                    destinationConflict(entity, gateway)?.let { return it }
+                    val published = if (entity.replacementJson == null) gateway.moveWithin(staging, entity.fileName, relDir)
+                        else gateway.replaceWithin(staging, entity.fileName, relDir)
+                    if (!published) return TaskOutcome.Failed("move_failed", retryable = true)
+                } finally {
+                    runCatching { gateway.delete(relDir, stagingName) }
                 }
-                if (!gateway.moveIn(part, relDir, entity.fileName)) return TaskOutcome.Failed("move_failed", retryable = true)
                 val actual = gateway.sizeOf(relDir, entity.fileName)
-                if (actual != expected) {
-                    gateway.delete(relDir, entity.fileName)
-                    return TaskOutcome.Failed("move_size_mismatch", retryable = true)
-                }
+                if (actual != expected) return TaskOutcome.Failed("move_size_mismatch", retryable = true)
                 localLibrary.registerDownloaded(entity.platformSlug, joinRel(relDir, entity.fileName), entity.fileName, actual, false, entity.sourceNameKey, gateway)
                 if (relDir.contains('/')) {
                     localLibrary.registerDownloaded(entity.platformSlug, relDir, relDir.substringAfterLast('/'), 0, true, gateway = gateway)
